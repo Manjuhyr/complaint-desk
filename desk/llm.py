@@ -31,7 +31,7 @@
 
 # async def classify(client,model,text):
 #     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text}]
-#     reply =await client.chart.completions.create(
+#     reply =await client.chat.completions.create(
 #     model=model,
 #     messages=messages,
 #     temperature=0,
@@ -50,6 +50,8 @@
 
 
 
+from curses import raw
+from curses import raw
 import json
 import os
 
@@ -88,6 +90,13 @@ def make_client():
 
     return client, os.getenv("MODEL")
 
+def parse_triage(raw):
+    try:
+        return Triage(**json.loads(raw or "")),None
+    except json.JSONDecodeError as err:
+        return None, f"not valid JSON: {err}"
+    except (ValidationError, TypeError) as err:
+        return None, f"validation error: {err}"
 
 async def classify(client, model, text):
 
@@ -95,24 +104,23 @@ async def classify(client, model, text):
         {"role": "system", "content": SYSTEM},
         {"role": "user", "content": text}
     ]
-
-    reply = await client.chat.completions.create(
-        model=model,
-        messages=messages,
-        temperature=0,
-        response_format={"type": "json_object"},
+    usage = {"prompt_tokens": 0, "completion_tokens": 0}
+    for attempt in range(2):
+    
+            reply = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=0,
+                response_format={"type": "json_object"},
     )
-
-    usage = {
-        "prompt_tokens": reply.usage.prompt_tokens,
-        "completion_tokens": reply.usage.completion_tokens,
-    }
-
+    usage["prompt_tokens"] +=  reply.usage.prompt_tokens
+    usage["completion_tokens"] += reply.usage.completion_tokens
     raw = reply.choices[0].message.content
-
-    try:
-        triage = Triage(**json.loads(raw))
-        return triage, usage
-
-    except (json.JSONDecodeError, ValidationError, TypeError):
-        return None, usage
+    triage,problem = parse_triage(raw)
+    if triage is not None:
+            return triage, usage
+    messages += [
+            {"role": "assistant", "content": raw or ""},
+            {"role": "user", "content": f"Not vaild ({problem}). Reply again with JSON only."},
+        ]
+    return None, usage
